@@ -13,6 +13,10 @@ on:
         description: Build the report without sending email
         type: boolean
         default: false
+      max_video_age_hours:
+        description: Freshness window in hours (blank = 23). Raise it to dry-run on an older video.
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -67,6 +71,7 @@ jobs:
         if: steps.guard.outputs.skip != 'true'
         env:
           DRY_RUN: ${{ inputs.dry_run || false }}
+          MAX_VIDEO_AGE_HOURS: ${{ inputs.max_video_age_hours }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           SUPADATA_API_KEY: ${{ secrets.SUPADATA_API_KEY }}
@@ -79,7 +84,16 @@ jobs:
           HTTP_PROXY_URL: ${{ secrets.HTTP_PROXY_URL }}
         run: |
           if [ "$DRY_RUN" = "true" ]; then
-            python main.py --dry-run
+            python main.py --dry-run --preview email-preview.html
           else
             python main.py
           fi
+
+      - name: Upload email preview (dry runs)
+        if: steps.guard.outputs.skip != 'true' && inputs.dry_run && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: email-preview
+          path: email-preview.html
+          if-no-files-found: ignore
+          retention-days: 7

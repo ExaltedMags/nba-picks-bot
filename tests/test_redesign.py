@@ -47,6 +47,11 @@ class SheetParsingTests(unittest.TestCase):
     def test_line_variants(self):
         p = scrape_picks.parse_sheet_line("Heat ML (1 unit, −110 DraftKings)❌")
         self.assertEqual((p["selection"], p["units"], p["odds"], p["book"]), ("Heat ML", 1.0, "-110", "DraftKings"))
+        p = scrape_picks.parse_sheet_line(
+            "VJ Edgecombe Over 4.5 Assists (0.5 units, -111 NoVig) Reason(s) why I played this: "
+            "https://www.instagram.com/p/abc/")
+        self.assertEqual((p["selection"], p["units"], p["odds"], p["book"]),
+                         ("VJ Edgecombe Over 4.5 Assists", 0.5, "-111", "NoVig"))
         p = scrape_picks.parse_sheet_line("Spurs -2.5")
         self.assertEqual((p["selection"], p["units"], p["odds"]), ("Spurs -2.5", None, None))
 
@@ -229,6 +234,14 @@ class RenderTests(unittest.TestCase):
         html = render_report.render_html([result], None, "d", "t")
         self.assertIn("&lt;b&gt;x&lt;/b&gt;", html)
         self.assertNotIn("<b>x</b>", html)
+
+    def test_cross_game_parlay_is_labelled_multiple_games(self):
+        pick = {"game": "Other picks", "game_key": "~other", "market": "parlay", "selection": "Parlay: A + B",
+                "tier": "play", "origin": "sheet", "odds": "-102", "units": 0.5}
+        result = {"channel_name": "GBS", "video": {"title": "T", "url": "https://y"}, "summary": {"picks": [pick]}}
+        html = render_report.render_html([result], None, "d", "t")
+        self.assertIn("Multiple games", html)
+        self.assertNotIn("Other picks", html)
 
     def test_no_plays_and_unposted_sheet(self):
         result = {"channel_name": "GBS", "video": {"title": "T", "url": "https://y"},

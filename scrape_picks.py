@@ -207,7 +207,13 @@ _WP_RETRY_DELAYS = [5, 15]
 # Result marks the creator adds after games settle (win / loss / push).
 _RESULT_MARKS = re.compile("[\u2705\u274c\U0001f17f\ufe0f]")
 # "Davion Mitchell Over 14.5 Points (0.6. units, -105 Fanatics)"
-_SHEET_LINE = re.compile(r"^(?:(?P<parlay>SGP|Parlay)\s*:\s*)?(?P<sel>.+?)\s*\((?P<detail>[^()]*)\)\s*$", re.IGNORECASE)
+# Anything after the "(units, odds book)" part is commentary, e.g. "Reason(s) why
+# I played this: <link>", and is dropped.
+_SHEET_LINE = re.compile(
+    r"^(?:(?P<parlay>SGP|Parlay)\s*:\s*)?(?P<sel>.+?)\s*"
+    r"\((?P<detail>[^()]*\bu(?:nits?)?\b[^()]*)\)(?P<tail>.*)$",
+    re.IGNORECASE,
+)
 _UNITS = re.compile(r"(\d*\.?\d+)\.?\s*u(?:nits?)?\b", re.IGNORECASE)
 _ODDS = re.compile(r"(?<![\w.])([+\-\u2212\u2013]\d{3,4})\b\s*(?P<book>[A-Za-z][\w .'&-]*)?")
 _BET_WORDS = re.compile(r"\b(?:over|under|ml|moneyline|spread)\b|(?<![\w/])[+-]\d+(?:\.\d+)?\b", re.IGNORECASE)

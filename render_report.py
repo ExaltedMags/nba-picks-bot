@@ -57,12 +57,18 @@ def count_tier(results: list[dict], tier: str) -> int:
     return sum(len(_picks(r, tier)) for r in results)
 
 
+def _game_name(pick: dict) -> str:
+    if pick.get("game_key") == "~other" and pick.get("market") == "parlay":
+        return "Multiple games"
+    return pick.get("game") or "Other picks"
+
+
 def _group_by_game(picks: list[dict]) -> list[tuple[str, list[dict]]]:
     """Group picks by game key, keeping the first-seen order and name."""
     groups: dict[str, tuple[str, list[dict]]] = {}
     for pick in picks:
         key = pick.get("game_key") or pick.get("game") or "~other"
-        name = pick.get("game") or "Other picks"
+        name = _game_name(pick)
         groups.setdefault(key, (name, []))[1].append(pick)
     # "Other picks" always last.
     ordered = sorted(groups.items(), key=lambda kv: kv[0] == "~other")
@@ -159,7 +165,7 @@ def render_text(
     if plays:
         parts[-1] += "\n" + "\n".join(
             f"  • {p['selection']}" + (f"  ({_price_text(p)})" if _price_text(p) else "")
-            + f"  — {r['channel_name']}, {p['game']}"
+            + f"  — {r['channel_name']}, {_game_name(p)}"
             for r, p in plays
         )
     else:
@@ -241,14 +247,14 @@ def _summary_row(result: dict, pick: dict, last: bool) -> str:
     return (f'<tr><td style="padding:10px 0;{border}font-family:{F};vertical-align:top;">'
             f'<div style="font-size:15px;font-weight:600;color:{C["ink"]};line-height:1.35;">{_e(pick["selection"])}</div>'
             f'<div style="font-size:13px;color:{C["muted"]};line-height:1.4;padding-top:2px;">'
-            f'<span style="color:{C["body"]};font-weight:600;">{_e(result["channel_name"])}</span> · {_e(pick["game"])}</div></td>'
+            f'<span style="color:{C["body"]};font-weight:600;">{_e(result["channel_name"])}</span> · {_e(_game_name(pick))}</div></td>'
             f'<td align="right" style="padding:10px 0 10px 12px;{border}font-family:{F};font-size:14px;'
             f'font-weight:600;color:{C["ink"]};white-space:nowrap;vertical-align:top;line-height:1.35;{NUM}">{right}</td></tr>')
 
 
 def _play_card(pick: dict, summary: dict) -> str:
     meta = " · ".join(x for x in (_price_html(pick), _e(_units(pick.get("units"))), _e(pick.get("book") or "")) if x)
-    game = f'<span style="font-weight:400;color:{C["muted"]};">{" · " if meta else ""}{_e(pick["game"])}</span>'
+    game = f'<span style="font-weight:400;color:{C["muted"]};">{" · " if meta else ""}{_e(_game_name(pick))}</span>'
     why = (f'<div style="font-size:14px;color:{C["body"]};line-height:1.5;padding-top:8px;">'
            f'{_e(pick["reasoning"])}</div>') if pick.get("reasoning") else ""
     return (f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '

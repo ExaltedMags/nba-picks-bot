@@ -313,6 +313,11 @@ def apply_tier_rules(picks: list[dict], sheet_plays: Optional[list[dict]] = None
             strongest[key] = pick
     final = [p for p in out if strongest[_norm_key(p["selection"]) + "|" + p["game_key"]] is p]
 
+    # One display name per game: the model may list the teams in either order.
+    names: dict[str, str] = {}
+    for p in final:
+        p["game"] = names.setdefault(p["game_key"], p["game"])
+
     # Sheet plays follow sheet order; everything else keeps the order mentioned.
     on_sheet = [p for p in final if p["origin"] in ("sheet", "sheet-only")]
     on_sheet.sort(key=lambda p: p["sheet_index"])

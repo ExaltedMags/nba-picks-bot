@@ -153,6 +153,10 @@ class TierRuleTests(unittest.TestCase):
         out = summarize.apply_tier_rules(picks)
         self.assertEqual([p["tier"] for p in out], ["lean"])
 
+    def test_one_name_per_game(self):
+        picks = [raw_pick("Heat ML", game="Heat vs 76ers"), raw_pick("Over 238.5", game="76ers vs Heat")]
+        self.assertEqual({p["game"] for p in summarize.apply_tier_rules(picks)}, {"Heat vs 76ers"})
+
     def test_game_key_is_order_independent(self):
         self.assertEqual(summarize._game("Heat", "76ers")[1], summarize._game("76ers", "Heat")[1])
         self.assertEqual(summarize._game("Unknown", "Unknown"), ("Other picks", "~other"))

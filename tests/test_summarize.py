@@ -12,7 +12,7 @@ from google.genai import errors, types
 import summarize
 
 
-PICKS = {"picks": [{"game": "Boston vs. New York", "pick": "Boston ML"}]}
+PICKS = {"no_picks_stated": False, "picks": [{"team_a": "Celtics", "team_b": "Knicks", "selection": "Boston ML", "tier": "lean"}]}
 GOOD_RESPONSE = SimpleNamespace(text=json.dumps(PICKS))
 
 
@@ -60,7 +60,7 @@ class GeminiTests(unittest.TestCase):
             ) as factory:
                 result = self.summarize()
 
-        self.assertEqual(result["picks"][0]["pick"], "Boston ML")
+        self.assertEqual(result["picks"][0]["selection"], "Boston ML")
         self.assertEqual(len(requests), 1)
         self.assertEqual(
             requests[0].url.path,
@@ -71,6 +71,9 @@ class GeminiTests(unittest.TestCase):
             body["systemInstruction"]["parts"][0]["text"], summarize.SYSTEM_PROMPT
         )
         self.assertEqual(body["generationConfig"]["responseMimeType"], "application/json")
+        self.assertEqual(
+            body["generationConfig"]["responseJsonSchema"], summarize.RESPONSE_SCHEMA
+        )
         self.assertEqual(factory.call_args.kwargs["http_options"].retry_options.attempts, 1)
 
     def models_called(self, client):
@@ -107,7 +110,7 @@ class GeminiTests(unittest.TestCase):
             summarize.time, "sleep"
         ) as sleep:
             result = self.summarize()
-        self.assertEqual(result["picks"][0]["pick"], "Boston ML")
+        self.assertEqual(result["picks"][0]["selection"], "Boston ML")
         self.assertEqual(
             self.models_called(client), [summarize.GEMINI_MODEL, summarize.GEMINI_FALLBACK_MODEL]
         )
@@ -127,7 +130,7 @@ class GeminiTests(unittest.TestCase):
             summarize.time, "sleep"
         ) as sleep:
             result = self.summarize()
-        self.assertEqual(result["picks"][0]["pick"], "Boston ML")
+        self.assertEqual(result["picks"][0]["selection"], "Boston ML")
         self.assertEqual(
             self.models_called(client),
             [summarize.GEMINI_MODEL, summarize.GEMINI_MODEL, summarize.GEMINI_FALLBACK_MODEL],
@@ -173,7 +176,7 @@ class GeminiTests(unittest.TestCase):
             summarize.time, "sleep"
         ) as sleep:
             result = self.summarize()
-        self.assertEqual(result["picks"][0]["pick"], "Boston ML")
+        self.assertEqual(result["picks"][0]["selection"], "Boston ML")
         self.assertEqual(
             self.models_called(client), [summarize.GEMINI_MODEL, summarize.GEMINI_FALLBACK_MODEL]
         )
@@ -195,7 +198,7 @@ class GeminiTests(unittest.TestCase):
                     summarize.time, "sleep"
                 ) as sleep:
                     result = self.summarize()
-                self.assertEqual(result["picks"][0]["pick"], "Boston ML")
+                self.assertEqual(result["picks"][0]["selection"], "Boston ML")
                 self.assertEqual(
                     self.models_called(client), [summarize.GEMINI_MODEL, summarize.GEMINI_MODEL]
                 )
@@ -210,7 +213,7 @@ class GeminiTests(unittest.TestCase):
             summarize.time, "sleep"
         ):
             result = self.summarize()
-        self.assertEqual(result["picks"][0]["pick"], "Boston ML")
+        self.assertEqual(result["picks"][0]["selection"], "Boston ML")
         self.assertEqual(client.models.generate_content.call_count, 2)
 
     def test_no_source_content_does_not_call_gemini(self):

@@ -23,8 +23,8 @@ from config import (
 from fetch_video import fetch_latest_video, nba_filter, picks_score
 from get_pinned_comment import get_pinned_comment_url
 from get_transcript import get_transcript
-from render_report import render_html, render_text
-from scrape_picks import scrape_picks_page
+from render_report import build_subject, render_html, render_text
+from scrape_picks import fetch_picks_sheet
 from send_email import send_email
 from summarize import summarize_with_gemini
 
@@ -73,6 +73,7 @@ def _process_channel(
         "video": None,
         "transcript": None,
         "picks_url": None,
+        "sheet": None,
         "scraped_picks": None,
         "summary": None,
         "error": None,
@@ -95,14 +96,18 @@ def _process_channel(
         picks_url = get_pinned_comment_url(video["video_id"], channel_id, allowed_domains)
     result["picks_url"] = picks_url
 
+    sheet_plays = None
     if picks_url:
-        result["scraped_picks"] = scrape_picks_page(picks_url)
+        result["sheet"] = fetch_picks_sheet(picks_url)
+        result["scraped_picks"] = result["sheet"]["text"]
+        sheet_plays = result["sheet"]["plays"]
 
     result["summary"] = summarize_with_gemini(
         result["transcript"],
         result["scraped_picks"],
         channel_name,
         video["title"],
+        sheet_plays=sheet_plays,
     )
 
     return result
@@ -165,17 +170,17 @@ def build_report(
     """
     pht_tz = pytz.timezone(PHT)
     now_pht = datetime.now(pht_tz)
-    date_str = now_pht.strftime("%B %d, %Y")
-    ts_str = now_pht.strftime("%Y-%m-%d %H:%M PHT")
+    date_str = now_pht.strftime("%A, %B %d, %Y").replace(" 0", " ")
+    ts_str = now_pht.strftime("%b %d, %Y at %I:%M %p PHT").replace(" 0", " ")
 
-    subject = f"🎯 Daily Picks Report — {date_str}"
+    subject = build_subject(results, now_pht.strftime("%b %d").replace(" 0", " "))
     text_body = render_text(results, skipped, date_str, ts_str)
     html_body = render_html(results, skipped, date_str, ts_str)
 
     return subject, text_body, html_body
 
 
-def main(dry_run: bool = False) -> None:
+def main(dry_run: bool = False, preview: Optional[str] = None) -> None:
     _check_secrets()
     logger.info("Starting daily picks pipeline")
 
@@ -229,6 +234,16 @@ def main(dry_run: bool = False) -> None:
 
     subject, text_body, html_body = build_report(to_show, skipped)
     logger.info("Report built (%d chars text, %d chars html)", len(text_body), len(html_body))
+    logger.info("Subject: %s", subject)
+
+    if preview:
+        with open(preview, "w", encoding="utf-8") as fh:
+            fh.write(
+                '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+                '<meta name="viewport" content="width=device-width,initial-scale=1">'
+                f"<title>{subject}</title></head><body style=\"margin:0\">{html_body}</body></html>"
+            )
+        logger.info("Preview written to %s", preview)
 
     if dry_run:
         logger.info("Dry run complete. No email sent.")
@@ -241,4 +256,6 @@ def main(dry_run: bool = False) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="Build the report without sending email")
-    main(dry_run=parser.parse_args().dry_run)
+    parser.add_argument("--preview", metavar="PATH", help="Also write the HTML email to this file")
+    args = parser.parse_args()
+    main(dry_run=args.dry_run, preview=args.preview)

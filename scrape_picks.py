@@ -1,11 +1,18 @@
-"""Scrape picks content from an external article URL via Jina Reader."""
+"""Fetch a creator's final picks sheet (a WordPress post) and parse its plays.
+
+Primary source is the site's own WordPress REST API, which returns the post body
+as HTML with no third party in between. Jina Reader is the fallback; it has
+returned HTTP 500 for guybostonsports.com.
+"""
 
 import logging
 import re
 import time
 from typing import Optional
+from urllib.parse import urlsplit
 
 import requests
+from bs4 import BeautifulSoup
 
 logger = logging.getLogger(__name__)
 
@@ -188,3 +195,148 @@ def _extract_picks_blocks(text: str) -> list[str]:
             blocks.append("\n".join(keep))
 
     return blocks
+
+
+# ---------------------------------------------------------------------------
+# Structured sheet: WordPress REST first, Jina text second
+# ---------------------------------------------------------------------------
+
+_WP_TIMEOUT = 30
+_WP_RETRY_DELAYS = [5, 15]
+
+# Result marks the creator adds after games settle (win / loss / push).
+_RESULT_MARKS = re.compile("[\u2705\u274c\U0001f17f\ufe0f]")
+# "Davion Mitchell Over 14.5 Points (0.6. units, -105 Fanatics)"
+_SHEET_LINE = re.compile(r"^(?:(?P<parlay>SGP|Parlay)\s*:\s*)?(?P<sel>.+?)\s*\((?P<detail>[^()]*)\)\s*$", re.IGNORECASE)
+_UNITS = re.compile(r"(\d*\.?\d+)\.?\s*u(?:nits?)?\b", re.IGNORECASE)
+_ODDS = re.compile(r"(?<![\w.])([+\-\u2212\u2013]\d{3,4})\b\s*(?P<book>[A-Za-z][\w .'&-]*)?")
+_BET_WORDS = re.compile(r"\b(?:over|under|ml|moneyline|spread)\b|(?<![\w/])[+-]\d+(?:\.\d+)?\b", re.IGNORECASE)
+
+
+def parse_sheet_line(line: str) -> Optional[dict]:
+    """Parse one sheet line into {selection, units, odds, book, parlay}, or None."""
+    text = _RESULT_MARKS.sub("", line).strip(" \t*-\u2022")
+    if not text or text.startswith("#") or "=" in text:
+        return None
+    m = _SHEET_LINE.match(text)
+    if m:
+        selection, detail, parlay = m.group("sel").strip(), m.group("detail"), bool(m.group("parlay"))
+    elif _BET_WORDS.search(text):
+        selection, detail, parlay = text, "", text.lower().startswith(("sgp", "parlay"))
+        selection = re.sub(r"^(SGP|Parlay)\s*:\s*", "", selection, flags=re.IGNORECASE)
+    else:
+        return None
+
+    units = odds = book = None
+    if (u := _UNITS.search(detail)):
+        units = float(u.group(1))
+    if (o := _ODDS.search(detail)):
+        odds = o.group(1).replace("\u2212", "-").replace("\u2013", "-")
+        book = (o.group("book") or "").strip() or None
+    if parlay:
+        legs = [leg.strip() for leg in selection.split(",") if leg.strip()]
+        selection = "Parlay: " + " + ".join(legs)
+    if not m and not _BET_WORDS.search(selection):
+        return None
+    return {"selection": selection, "units": units, "odds": odds, "book": book, "parlay": parlay}
+
+
+def parse_sheet_html(html: str) -> list[dict]:
+    """Return the plays listed in a WordPress post body (each <li> that parses)."""
+    soup = BeautifulSoup(html, "html.parser")
+    plays = []
+    for li in soup.find_all("li"):
+        play = parse_sheet_line(li.get_text(" ", strip=True))
+        if play:
+            plays.append(play)
+    return plays
+
+
+def parse_sheet_text(text: str) -> list[dict]:
+    """Parse plays from Jina's markdown. Stricter: a line needs a units/odds detail."""
+    plays = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith(("*", "-", "\u2022")) or "(" not in stripped:
+            continue
+        play = parse_sheet_line(stripped)
+        if play and (play["units"] is not None or play["odds"]):
+            plays.append(play)
+    return plays
+
+
+def _wp_api_url(url: str) -> Optional[str]:
+    parts = urlsplit(url)
+    slug = parts.path.rstrip("/").rsplit("/", 1)[-1]
+    if not parts.netloc or not slug:
+        return None
+    return f"{parts.scheme or 'https'}://{parts.netloc}/wp-json/wp/v2/posts?slug={slug}&_fields=title,content"
+
+
+def _fetch_wp_html(url: str) -> Optional[str]:
+    api = _wp_api_url(url)
+    if not api:
+        return None
+    for attempt, delay in enumerate([0] + _WP_RETRY_DELAYS):
+        if delay:
+            time.sleep(delay)
+        try:
+            resp = requests.get(api, timeout=_WP_TIMEOUT, headers={"Accept": "application/json"})
+        except requests.RequestException as exc:
+            logger.warning("WordPress API attempt %d failed for %s: %s", attempt + 1, url, exc)
+            continue
+        if resp.status_code == 429 or resp.status_code >= 500:
+            logger.warning("WordPress API returned %d for %s", resp.status_code, url)
+            continue
+        if resp.status_code != 200:
+            logger.warning("WordPress API returned %d for %s; not retrying", resp.status_code, url)
+            return None
+        try:
+            posts = resp.json()
+        except ValueError:
+            logger.warning("WordPress API returned non-JSON for %s", url)
+            return None
+        if not isinstance(posts, list) or not posts:
+            logger.info("WordPress API has no post for %s", url)
+            return None
+        return ((posts[0].get("content") or {}).get("rendered")) or None
+    return None
+
+
+def sheet_as_text(plays: list[dict]) -> str:
+    """Render parsed plays as the text block the model reads."""
+    lines = []
+    for i, p in enumerate(plays):
+        detail = ", ".join(x for x in (
+            f"{p['units']:g} units" if p["units"] is not None else "", p["odds"] or "", p["book"] or ""
+        ) if x)
+        lines.append(f"[{i}] {p['selection']}" + (f" ({detail})" if detail else ""))
+    return "\n".join(lines)
+
+
+def fetch_picks_sheet(url: str) -> dict:
+    """
+    Return {"url", "plays": [...], "text": str|None, "source": "wordpress"|"jina"|None}.
+
+    `plays` is empty when the sheet is unreachable or not posted yet; `text` is
+    what the model reads (numbered plays, or Jina's raw extract as a last resort).
+    """
+    sheet = {"url": url, "plays": [], "text": None, "source": None}
+
+    html = _fetch_wp_html(url)
+    if html:
+        plays = parse_sheet_html(html)
+        sheet["source"] = "wordpress"
+        if plays:
+            sheet.update(plays=plays, text=sheet_as_text(plays))
+            logger.info("Sheet: %d plays from WordPress API for %s", len(plays), url)
+            return sheet
+        logger.info("Sheet reached via WordPress API but lists no plays yet: %s", url)
+        return sheet
+
+    raw = scrape_picks_page(url)
+    if raw:
+        plays = parse_sheet_text(raw)
+        sheet.update(source="jina", plays=plays, text=sheet_as_text(plays) if plays else raw)
+        logger.info("Sheet: %d plays parsed from Jina for %s", len(plays), url)
+    return sheet

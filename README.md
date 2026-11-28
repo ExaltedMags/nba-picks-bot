@@ -16,6 +16,26 @@ Every source is **additive**: it's included when a fresh video exists and
 silently dropped otherwise (e.g. an off-day). The email is sent
 whenever at least one source has clean content (see Guardrails).
 
+## What the email shows
+
+Every pick gets one of three tiers, and the email is ordered by them:
+
+| Tier | Meaning |
+|---|---|
+| **Play** | Committed: on the creator's final sheet, one of the N bets the title promises ("My 3 Best ..."), or stated as a bet |
+| **Lean** | Liked, but not bet |
+| **Watching** | Mentioned without commitment, or no line named |
+
+The top of the email lists tonight's plays from every source; each source then
+shows plays as cards, then leans and the watch list grouped by game. When Guy
+Boston's final sheet is available it is authoritative: every line on it is a
+play with the sheet's units, odds and book. The sheet is read from the site's
+WordPress API, with Jina Reader as the fallback.
+
+Design notes and the approved mockup: `docs/email-improvement-plan.md`,
+`docs/email-sample.html`. Preview the renderer on saved data with
+`python render_report.py tests/fixtures/report_2026-11-25.json preview.html`.
+
 ---
 
 ## Setup Checklist
@@ -58,7 +78,9 @@ Push this repo to GitHub, then go to **Settings → Secrets and variables → Ac
 
 ### 6. Test the workflow
 Go to **Actions** tab → **NBA Picks Daily Report** → **Run workflow**
-Check **dry_run** to validate the full pipeline without sending email.
+Check **dry_run** to validate the full pipeline without sending email. A dry
+run uploads the rendered email as the `email-preview` artifact. Before the
+day's videos are up, set **max_video_age_hours** (e.g. `48`) to use older ones.
 
 ---
 
@@ -79,6 +101,8 @@ export REPORT_RECIPIENT=...
 python main.py
 # To build the report without sending email:
 python main.py --dry-run
+# ...and also write the HTML email to a file:
+python main.py --dry-run --preview preview.html
 
 # Run the offline regression suite:
 python -m unittest discover -s tests -v
@@ -95,8 +119,8 @@ nba-picks-bot/
 ├── fetch_video.py                     # YouTube Data API: latest video per channel
 ├── get_transcript.py                  # Supadata transcript extraction + cleaning
 ├── get_pinned_comment.py              # YouTube API: pinned comment URL extraction
-├── scrape_picks.py                    # Jina Reader article scraper
-├── summarize.py                       # Gemini API call (structured JSON picks)
+├── scrape_picks.py                    # Final picks sheet: WordPress API, Jina fallback, parser
+├── summarize.py                       # Gemini call (JSON schema) + tier rules
 ├── render_report.py                   # Email rendering: HTML + plain-text bodies
 ├── send_email.py                      # Gmail SMTP delivery (multipart: HTML + text)
 ├── config.py                          # Channel IDs, team names, filter logic

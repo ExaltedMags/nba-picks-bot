@@ -17,7 +17,11 @@ _RETRY_DELAYS = [5, 15, 30]
 
 
 def _is_limit_exceeded(exc: Exception) -> bool:
-    return "limit-exceeded" in str(exc).lower()
+    msg = str(exc).lower()
+    # When the quota is exhausted Supadata's error body includes an
+    # `upgrade_url` field the SDK's SupadataError doesn't accept, so the SDK
+    # itself raises a TypeError and the real "limit-exceeded" text is lost.
+    return "limit-exceeded" in msg or "upgrade_url" in msg
 
 
 def _fetch_transcript(client: Supadata, video_id: str, fallback_key: Optional[str] = None):
@@ -35,6 +39,10 @@ def _fetch_transcript(client: Supadata, video_id: str, fallback_key: Optional[st
                 logger.info("Primary key limit exceeded — switching to backup key for %s", video_id)
                 fallback_client = Supadata(api_key=fallback_key)
                 return _fetch_transcript(fallback_client, video_id, fallback_key=None)
+            if _is_limit_exceeded(exc):
+                # Quota is gone and there's no backup key: retrying is pointless.
+                logger.error("Supadata quota exhausted and no backup key available — top up or replace SUPADATA_API_KEY")
+                break
             continue
         if result and result.content:
             return result

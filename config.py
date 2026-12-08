@@ -28,12 +28,16 @@ REPORT_RECIPIENT = os.environ.get("REPORT_RECIPIENT")
 # e.g. Webshare: copy the proxy URL directly from https://proxy.webshare.io/proxy/list
 HTTP_PROXY_URL = os.environ.get("HTTP_PROXY_URL")
 
-# Gemini models (both free tier as of 2026-11-27, per ai.google.dev pricing).
+# Gemini models (all free tier as of 2026-12-08, per the Gemini API pricing page;
+# gemini-3.8-flash is listed as free only through 2026-12-31).
 # gemini-2.5-flash silently reroutes to the weaker gemini-3.5-flash-lite from
-# 2026-12-01. If the primary is rejected (4xx) or its daily quota is exhausted,
-# summarize.py sends the same request to the fallback once.
+# 2026-12-01. summarize.py walks this chain in order: a model is left behind
+# when it is rejected (4xx), its daily quota is exhausted, or it returns 503
+# "overloaded" twice in a row.
 GEMINI_MODEL = "gemini-4-hydrogen"
 GEMINI_FALLBACK_MODEL = "gemini-3.8-flash"
+GEMINI_LAST_RESORT_MODEL = "gemini-3.5-flash-lite"
+GEMINI_MODEL_CHAIN = [GEMINI_MODEL, GEMINI_FALLBACK_MODEL, GEMINI_LAST_RESORT_MODEL]
 
 # Freshness window: a video only counts as "today's" if it was published within
 # this many hours of the run. This prevents grabbing a previous day's video and

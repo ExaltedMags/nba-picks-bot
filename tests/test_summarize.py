@@ -82,6 +82,7 @@ class GeminiTests(unittest.TestCase):
     def test_models_are_free_tier_and_off_deprecated_flash(self):
         self.assertEqual(summarize.GEMINI_MODEL, "gemini-4-hydrogen")
         self.assertEqual(summarize.GEMINI_FALLBACK_MODEL, "gemini-3.8-flash")
+        self.assertEqual(summarize.GEMINI_LAST_RESORT_MODEL, "gemini-3.5-flash-lite")
 
     def test_permanent_client_errors_fall_back_once_then_stop(self):
         for code in (400, 401, 403, 404):
@@ -95,10 +96,7 @@ class GeminiTests(unittest.TestCase):
                     result = self.summarize()
                 self.assertFalse(result["retryable"])
                 self.assertIn(message, result["degraded"])
-                self.assertEqual(
-                    self.models_called(client),
-                    [summarize.GEMINI_MODEL, summarize.GEMINI_FALLBACK_MODEL],
-                )
+                self.assertEqual(self.models_called(client), summarize.GEMINI_MODEL_CHAIN)
                 sleep.assert_not_called()
 
     def test_rejected_primary_sends_same_request_to_fallback(self):
@@ -160,10 +158,7 @@ class GeminiTests(unittest.TestCase):
                     result = self.summarize()
                 self.assertFalse(result["retryable"])
                 self.assertTrue(result["degraded"])
-                self.assertEqual(
-                    self.models_called(client),
-                    [summarize.GEMINI_MODEL, summarize.GEMINI_FALLBACK_MODEL],
-                )
+                self.assertEqual(self.models_called(client), summarize.GEMINI_MODEL_CHAIN)
                 sleep.assert_not_called()
 
     def test_primary_daily_quota_recovers_on_fallback(self):
@@ -232,7 +227,44 @@ class GeminiTests(unittest.TestCase):
         self.assertEqual(
             self.models_called(client),
             [summarize.GEMINI_MODEL, summarize.GEMINI_MODEL,
-             summarize.GEMINI_FALLBACK_MODEL, summarize.GEMINI_FALLBACK_MODEL],
+             summarize.GEMINI_FALLBACK_MODEL, summarize.GEMINI_FALLBACK_MODEL,
+             summarize.GEMINI_LAST_RESORT_MODEL, summarize.GEMINI_LAST_RESORT_MODEL],
+        )
+
+    def test_overloaded_fallback_recovers_on_last_resort(self):
+        client = Mock()
+        client.models.generate_content.side_effect = [
+            api_error(503, "Model overloaded"),
+            api_error(503, "Model overloaded"),
+            api_error(503, "Model overloaded"),
+            api_error(503, "Model overloaded"),
+            GOOD_RESPONSE,
+        ]
+        with patch.object(summarize.genai, "Client", return_value=client), patch.object(
+            summarize.time, "sleep"
+        ):
+            result = self.summarize()
+        self.assertEqual(result["picks"][0]["selection"], "Boston ML")
+        self.assertEqual(self.models_called(client)[-1], summarize.GEMINI_LAST_RESORT_MODEL)
+
+    def test_quota_then_overload_reaches_last_resort(self):
+        # Today's real failure: primary out of daily quota, fallback overloaded.
+        client = Mock()
+        client.models.generate_content.side_effect = [
+            self.daily_quota_error({"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}),
+            api_error(503, "Model overloaded"),
+            api_error(503, "Model overloaded"),
+            GOOD_RESPONSE,
+        ]
+        with patch.object(summarize.genai, "Client", return_value=client), patch.object(
+            summarize.time, "sleep"
+        ):
+            result = self.summarize()
+        self.assertEqual(result["picks"][0]["selection"], "Boston ML")
+        self.assertEqual(
+            self.models_called(client),
+            [summarize.GEMINI_MODEL, summarize.GEMINI_FALLBACK_MODEL,
+             summarize.GEMINI_FALLBACK_MODEL, summarize.GEMINI_LAST_RESORT_MODEL],
         )
 
     def test_invalid_json_still_retries(self):

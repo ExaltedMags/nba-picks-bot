@@ -15,7 +15,13 @@ from typing import Optional
 from google import genai
 from google.genai import errors, types
 
-from config import GEMINI_API_KEY, GEMINI_FALLBACK_MODEL, GEMINI_MODEL
+from config import (
+    GEMINI_API_KEY,
+    GEMINI_FALLBACK_MODEL,
+    GEMINI_LAST_RESORT_MODEL,
+    GEMINI_MODEL,
+    GEMINI_MODEL_CHAIN,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -107,11 +113,18 @@ MAX_TRANSCRIPT_CHARS = 80_000
 
 # Retry transient Gemini failures (503 model-overloaded, 429 rate limit, timeouts)
 # AND broken/empty content before giving up.
-_RETRY_DELAYS = [2, 5, 10]
+# Six attempts in all, so a run of 503s gets two tries on each model in the chain.
+_RETRY_DELAYS = [2, 5, 10, 10, 15]
 
-# Consecutive 503 "model overloaded" responses on the primary model before the
-# remaining attempts move to the fallback model.
+# Consecutive 503 "model overloaded" responses on one model before the
+# remaining attempts move to the next model in the chain.
 _OVERLOAD_SWITCH_AFTER = 2
+
+
+def _next_model(chain: list, model: str) -> Optional[str]:
+    """The model after `model` in the fallback chain, or None at the end."""
+    index = chain.index(model)
+    return chain[index + 1] if index + 1 < len(chain) else None
 
 
 def _is_overloaded(exc: Exception) -> bool:
@@ -390,7 +403,8 @@ def summarize_with_gemini(
         ),
     )
     last_exc: Optional[Exception] = None
-    model = GEMINI_MODEL
+    chain = list(GEMINI_MODEL_CHAIN)
+    model = chain[0]
     delays = [0] + _RETRY_DELAYS
     attempt = 0
     switched_to_fallback = False
@@ -432,14 +446,16 @@ def summarize_with_gemini(
             )
             reason = _non_retryable_reason(exc)
             if reason:
-                if model != GEMINI_FALLBACK_MODEL:
+                next_model = _next_model(chain, model)
+                if next_model:
                     # Permanent for this model only: hand the same request to
-                    # the fallback once. A fallback failure still ends the loop.
+                    # the next model straight away.
                     logger.warning(
                         "Gemini model %s unusable (%s); falling back to %s",
-                        model, reason, GEMINI_FALLBACK_MODEL,
+                        model, reason, next_model,
                     )
-                    model = GEMINI_FALLBACK_MODEL
+                    model = next_model
+                    overloaded_count = 0
                     switched_to_fallback = True
                     continue
                 return {
@@ -448,16 +464,18 @@ def summarize_with_gemini(
                     "degraded": reason,
                     "retryable": False,
                 }
-            if _is_overloaded(exc) and model != GEMINI_FALLBACK_MODEL:
+            next_model = _next_model(chain, model)
+            if _is_overloaded(exc) and next_model:
                 overloaded_count += 1
                 if overloaded_count >= _OVERLOAD_SWITCH_AFTER:
-                    # The primary is overloaded; spend the remaining attempts
-                    # on the fallback instead of hammering it (and the quota).
+                    # This model is overloaded; spend the remaining attempts on
+                    # the next one instead of hammering it (and the quota).
                     logger.warning(
                         "Gemini model %s overloaded %d times in a row; falling back to %s",
-                        model, overloaded_count, GEMINI_FALLBACK_MODEL,
+                        model, overloaded_count, next_model,
                     )
-                    model = GEMINI_FALLBACK_MODEL
+                    model = next_model
+                    overloaded_count = 0
             else:
                 overloaded_count = 0
             attempt += 1

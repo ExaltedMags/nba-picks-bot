@@ -204,6 +204,37 @@ class GeminiTests(unittest.TestCase):
                 )
                 sleep.assert_called_once()
 
+    def test_repeated_overload_switches_to_fallback(self):
+        client = Mock()
+        client.models.generate_content.side_effect = [
+            api_error(503, "Model overloaded"),
+            api_error(503, "Model overloaded"),
+            GOOD_RESPONSE,
+        ]
+        with patch.object(summarize.genai, "Client", return_value=client), patch.object(
+            summarize.time, "sleep"
+        ):
+            result = self.summarize()
+        self.assertEqual(result["picks"][0]["selection"], "Boston ML")
+        self.assertEqual(
+            self.models_called(client),
+            [summarize.GEMINI_MODEL, summarize.GEMINI_MODEL, summarize.GEMINI_FALLBACK_MODEL],
+        )
+
+    def test_overload_everywhere_stays_within_attempt_budget(self):
+        client = Mock()
+        client.models.generate_content.side_effect = api_error(503, "Model overloaded")
+        with patch.object(summarize.genai, "Client", return_value=client), patch.object(
+            summarize.time, "sleep"
+        ):
+            result = self.summarize()
+        self.assertTrue(result["degraded"])
+        self.assertEqual(
+            self.models_called(client),
+            [summarize.GEMINI_MODEL, summarize.GEMINI_MODEL,
+             summarize.GEMINI_FALLBACK_MODEL, summarize.GEMINI_FALLBACK_MODEL],
+        )
+
     def test_invalid_json_still_retries(self):
         client = Mock()
         client.models.generate_content.side_effect = [

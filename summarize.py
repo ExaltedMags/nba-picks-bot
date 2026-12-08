@@ -109,6 +109,14 @@ MAX_TRANSCRIPT_CHARS = 80_000
 # AND broken/empty content before giving up.
 _RETRY_DELAYS = [2, 5, 10]
 
+# Consecutive 503 "model overloaded" responses on the primary model before the
+# remaining attempts move to the fallback model.
+_OVERLOAD_SWITCH_AFTER = 2
+
+
+def _is_overloaded(exc: Exception) -> bool:
+    return isinstance(exc, errors.APIError) and exc.code == 503
+
 # Appended on retry to push the model to either extract picks or flag no-picks.
 _ESCALATION = (
     "\n\n[RETRY] The previous attempt did not return usable JSON picks. Re-read "
@@ -388,6 +396,7 @@ def summarize_with_gemini(
     switched_to_fallback = False
     recount_note = ""
     recounted = False
+    overloaded_count = 0
 
     while attempt < len(delays):
         delay = delays[attempt]
@@ -439,6 +448,18 @@ def summarize_with_gemini(
                     "degraded": reason,
                     "retryable": False,
                 }
+            if _is_overloaded(exc) and model != GEMINI_FALLBACK_MODEL:
+                overloaded_count += 1
+                if overloaded_count >= _OVERLOAD_SWITCH_AFTER:
+                    # The primary is overloaded; spend the remaining attempts
+                    # on the fallback instead of hammering it (and the quota).
+                    logger.warning(
+                        "Gemini model %s overloaded %d times in a row; falling back to %s",
+                        model, overloaded_count, GEMINI_FALLBACK_MODEL,
+                    )
+                    model = GEMINI_FALLBACK_MODEL
+            else:
+                overloaded_count = 0
             attempt += 1
             continue
 
